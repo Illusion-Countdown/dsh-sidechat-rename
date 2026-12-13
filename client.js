@@ -106,18 +106,22 @@ window.__ModuleLoader__.load({
     }
 
     /**
-     * Read a service without relying on the injection proxy. The context menu
-     * callback runs outside the plugin's injected scope, so a plain `ctx.remote`
-     * throws `cannot get property ... without inject`; `ctx.get` bypasses that.
+     * Read a service outside the plugin's injected scope. The context menu
+     * callback runs on another fiber, where `ctx.remote` throws
+     * `cannot get property "remote.session" without inject`; the reflect store
+     * lookup with `strict = false` returns the live service regardless.
      */
     function serviceOf(ctx, name) {
+      try {
+        if (ctx.reflect !== undefined && typeof ctx.reflect.get === 'function') {
+          const viaReflect = ctx.reflect.get(name, false)
+          if (viaReflect !== undefined && viaReflect !== null) return viaReflect
+        }
+      } catch { /* reflect unavailable */ }
       try {
         const direct = ctx[name]
         if (direct !== undefined && direct !== null) return direct
       } catch { /* not injected in this scope */ }
-      try {
-        if (typeof ctx.get === 'function') return ctx.get(name)
-      } catch { /* provider missing */ }
       return undefined
     }
 
