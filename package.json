@@ -1,6 +1,6 @@
 {
   "name": "@local/sidechat-rename",
-  "version": "1.0.2",
+  "version": "1.0.4",
   "private": true,
   "type": "module",
   "description": "Adds a Rename entry to side-conversation tabs in the right Sidebar.",
