@@ -125,6 +125,35 @@ window.__ModuleLoader__.load({
       return undefined
     }
 
+    /** Small transient notice, used when an action cannot run. */
+    function openNotice(ctx, text) {
+      if (typeof document === 'undefined') return
+      ensureCss()
+      const overlay = document.createElement('div')
+      overlay.className = 'dssr-overlay'
+      const card = document.createElement('div')
+      card.className = 'dssr-card'
+      const heading = document.createElement('div')
+      heading.className = 'dssr-title'
+      heading.textContent = '侧边对话'
+      const body = document.createElement('div')
+      body.textContent = text
+      const actions = document.createElement('div')
+      actions.className = 'dssr-actions'
+      const ok = document.createElement('button')
+      ok.type = 'button'
+      ok.className = 'dssr-btn dssr-primary'
+      ok.textContent = '好'
+      const close = () => overlay.remove()
+      ok.addEventListener('click', close)
+      overlay.addEventListener('mousedown', event => { if (event.target === overlay) close() })
+      actions.append(ok)
+      card.append(heading, body, actions)
+      overlay.append(card)
+      document.body.appendChild(overlay)
+      ok.focus()
+    }
+
     /** Minimal rename dialog; resolves (and closes) when the rename lands. */
     function openRenameDialog(ctx, sessionId, initialTitle, injectedSessionApi) {
       if (typeof document === 'undefined') return
@@ -220,6 +249,30 @@ window.__ModuleLoader__.load({
       if (ctx.contextMenus === undefined) return
       const sessionApi = serviceOf(ctx, 'remote.session')
 
+      const renameItem = (sessionId, title) => [{
+        id: 'sidechat-rename',
+        label: '重命名侧边对话',
+        icon: { key: 'workspace.rename' },
+        separatorBefore: true,
+        run: () => openRenameDialog(ctx, sessionId, title, sessionApi),
+      }, {
+        id: 'sidechat-archive',
+        label: '归档侧边对话',
+        run: () => {
+          const workspace = serviceOf(ctx, 'uiWorkspace')
+          if (workspace === undefined || typeof workspace.archiveSession !== 'function') {
+            openNotice(ctx, '归档不可用：uiWorkspace.archiveSession 不存在')
+            return
+          }
+          try {
+            workspace.archiveSession(sessionId)
+          } catch (reason) {
+            openNotice(ctx, reason instanceof Error ? reason.message : String(reason))
+          }
+        },
+      }]
+
+      // Right Sidebar tabs (files, terminals, side conversations).
       ctx.effect(() => ctx.contextMenus.register({
         id: 'sidechat-rename.tab',
         target: 'tab',
@@ -227,15 +280,22 @@ window.__ModuleLoader__.load({
         resolve: ({ tab }) => {
           const sessionId = sidechatIdOf(tab)
           if (sessionId === undefined) return []
-          return [{
-            id: 'sidechat-rename',
-            label: '重命名侧边对话',
-            icon: { key: 'workspace.rename' },
-            separatorBefore: true,
-            run: () => openRenameDialog(ctx, sessionId, tab.title, sessionApi),
-          }]
+          return renameItem(sessionId, tab.title)
         },
       }), 'sidechat-rename: tab context menu')
+
+      // Side-conversation rows elsewhere in the shell (the composer's
+      // conversation switcher and the session lists) carry the `sidechat`
+      // context target with `{ sessionId, title }`.
+      ctx.effect(() => ctx.contextMenus.register({
+        id: 'sidechat-rename.rows',
+        target: 'sidechat',
+        order: 90,
+        resolve: ({ sessionId, title } = {}) => {
+          if (typeof sessionId !== 'string' || sessionId === '') return []
+          return renameItem(sessionId, title)
+        },
+      }), 'sidechat-rename: sidechat row context menu')
     }
 
     return { inject, apply }
