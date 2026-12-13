@@ -95,6 +95,32 @@ window.__ModuleLoader__.load({
   background: var(--dsw-alias-state-business-primary, #2f75c3);
   color: #fff;
 }
+.dssr-menu {
+  position: fixed;
+  z-index: 100001;
+  min-width: 180px;
+  padding: 6px;
+  border-radius: 10px;
+  background: var(--dsw-alias-bg-layer-1, #fff);
+  color: var(--dsw-alias-label-primary, #1a1a1a);
+  box-shadow: 0 10px 30px color-mix(in srgb, var(--dsw-alias-label-primary, #000) 24%, transparent);
+}
+.dssr-menu-item {
+  display: block;
+  width: 100%;
+  padding: 7px 10px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+}
+.dssr-menu-item:hover {
+  background: color-mix(in srgb, var(--dsw-alias-label-primary, #000) 8%, transparent);
+}
 `
 
     function ensureCss() {
@@ -152,6 +178,110 @@ window.__ModuleLoader__.load({
       overlay.append(card)
       document.body.appendChild(overlay)
       ok.focus()
+    }
+
+    /** Find the side-conversation row by its menu label in the live session list. */
+    function sessionByLabel(ctx, label) {
+      try {
+        const sessions = serviceOf(ctx, 'sessions')
+        const snapshot = sessions?.list?.getSnapshot()
+        if (snapshot === undefined || snapshot === null) return undefined
+        const rows = Object.values(snapshot.byId ?? {})
+        const match = rows.find(row => row !== null && (row.displayTitle === label || row.title === label))
+        if (match === undefined) return undefined
+        return { sessionId: match.id ?? match.sessionId, title: match.title ?? match.displayTitle }
+      } catch {
+        return undefined
+      }
+    }
+
+    /**
+     * The composer's conversation switcher renders plain menu rows without a
+     * context target, so right-click cannot reach the context-menu service.
+     * A capture-phase DOM listener on those rows (matched by their text, not by
+     * class names) opens our own small menu instead.
+     */
+    function installRowContextMenu(ctx, sessionApi) {
+      const onContextMenu = event => {
+        const target = event.target
+        if (!(target instanceof Element)) return
+        let node = target
+        let label
+        for (let depth = 0; depth < 6 && node !== null; depth += 1) {
+          const text = (node.textContent ?? '').trim()
+          if (/^side conversation(\s*\(\d+\))?$/i.test(text)) {
+            label = text
+            break
+          }
+          node = node.parentElement
+        }
+        if (label === undefined) return
+        const session = sessionByLabel(ctx, label)
+        if (session === undefined) return
+        event.preventDefault()
+        event.stopPropagation()
+        showRowMenu(ctx, event.clientX, event.clientY, session.sessionId, session.title, sessionApi)
+      }
+      document.addEventListener('contextmenu', onContextMenu, true)
+      return () => document.removeEventListener('contextmenu', onContextMenu, true)
+    }
+
+    /** Small floating menu for a conversation row. */
+    function showRowMenu(ctx, x, y, sessionId, title, sessionApi) {
+      if (typeof document === 'undefined') return
+      ensureCss()
+      const menu = document.createElement('div')
+      menu.className = 'dssr-menu'
+      menu.style.left = `${x}px`
+      menu.style.top = `${y}px`
+
+      const item = (text, action) => {
+        const button = document.createElement('button')
+        button.type = 'button'
+        button.className = 'dssr-menu-item'
+        button.textContent = text
+        button.addEventListener('click', () => {
+          menu.remove()
+          action()
+        })
+        return button
+      }
+
+      menu.append(
+        item('重命名侧边对话', () => openRenameDialog(ctx, sessionId, title, sessionApi)),
+        item('归档侧边对话', () => archiveSession(ctx, sessionId)),
+      )
+
+      const dismiss = event => {
+        if (!menu.contains(event.target)) {
+          menu.remove()
+          document.removeEventListener('mousedown', dismiss, true)
+          document.removeEventListener('keydown', onKey, true)
+        }
+      }
+      const onKey = event => {
+        if (event.key === 'Escape') {
+          menu.remove()
+          document.removeEventListener('mousedown', dismiss, true)
+          document.removeEventListener('keydown', onKey, true)
+        }
+      }
+      document.addEventListener('mousedown', dismiss, true)
+      document.addEventListener('keydown', onKey, true)
+      document.body.appendChild(menu)
+    }
+
+    function archiveSession(ctx, sessionId) {
+      const workspace = serviceOf(ctx, 'uiWorkspace')
+      if (workspace === undefined || typeof workspace.archiveSession !== 'function') {
+        openNotice(ctx, '归档不可用：uiWorkspace.archiveSession 不存在')
+        return
+      }
+      try {
+        workspace.archiveSession(sessionId)
+      } catch (reason) {
+        openNotice(ctx, reason instanceof Error ? reason.message : String(reason))
+      }
     }
 
     /** Minimal rename dialog; resolves (and closes) when the rename lands. */
@@ -258,18 +388,7 @@ window.__ModuleLoader__.load({
       }, {
         id: 'sidechat-archive',
         label: '归档侧边对话',
-        run: () => {
-          const workspace = serviceOf(ctx, 'uiWorkspace')
-          if (workspace === undefined || typeof workspace.archiveSession !== 'function') {
-            openNotice(ctx, '归档不可用：uiWorkspace.archiveSession 不存在')
-            return
-          }
-          try {
-            workspace.archiveSession(sessionId)
-          } catch (reason) {
-            openNotice(ctx, reason instanceof Error ? reason.message : String(reason))
-          }
-        },
+        run: () => archiveSession(ctx, sessionId),
       }]
 
       // Right Sidebar tabs (files, terminals, side conversations).
@@ -296,6 +415,9 @@ window.__ModuleLoader__.load({
           return renameItem(sessionId, title)
         },
       }), 'sidechat-rename: sidechat row context menu')
+
+      // The composer's conversation switcher ignores the context-menu service.
+      ctx.effect(() => installRowContextMenu(ctx, sessionApi), 'sidechat-rename: switcher rows')
     }
 
     return { inject, apply }
