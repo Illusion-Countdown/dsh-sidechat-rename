@@ -1,0 +1,3 @@
+- insert:
+    - id: sidechat-rename
+      name: '@local/sidechat-rename'
