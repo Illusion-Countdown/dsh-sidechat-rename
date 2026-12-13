@@ -106,27 +106,27 @@ window.__ModuleLoader__.load({
     }
 
     /**
-     * Read a service outside the plugin's injected scope. The context menu
-     * callback runs on another fiber, where `ctx.remote` throws
-     * `cannot get property "remote.session" without inject`; the reflect store
-     * lookup with `strict = false` returns the live service regardless.
+     * Resolve a (possibly namespaced) service. `ctx.get` with a dotted path is
+     * the supported way to reach `remote.session` from another plugin — a plain
+     * `ctx.remote.session` access is rejected as uninjected when the caller runs
+     * outside its own scope.
      */
-    function serviceOf(ctx, name) {
+    function serviceOf(ctx, path) {
       try {
-        if (ctx.reflect !== undefined && typeof ctx.reflect.get === 'function') {
-          const viaReflect = ctx.reflect.get(name, false)
-          if (viaReflect !== undefined && viaReflect !== null) return viaReflect
+        if (typeof ctx.get === 'function') {
+          const viaGet = ctx.get.call(ctx, path)
+          if (viaGet !== undefined && viaGet !== null) return viaGet
         }
-      } catch { /* reflect unavailable */ }
+      } catch { /* accessor unavailable */ }
       try {
-        const direct = ctx[name]
+        const direct = ctx[path]
         if (direct !== undefined && direct !== null) return direct
       } catch { /* not injected in this scope */ }
       return undefined
     }
 
     /** Minimal rename dialog; resolves (and closes) when the rename lands. */
-    function openRenameDialog(ctx, sessionId, initialTitle, injectedRemote) {
+    function openRenameDialog(ctx, sessionId, initialTitle, injectedSessionApi) {
       if (typeof document === 'undefined') return
       ensureCss()
 
@@ -169,13 +169,13 @@ window.__ModuleLoader__.load({
         submit.disabled = true
         error.textContent = ''
         try {
-          const remote = injectedRemote ?? serviceOf(ctx, 'remote')
-          if (remote === undefined || remote.session === undefined) {
-            error.textContent = '重命名服务不可用（remote 未注入）'
+          const sessionApi = injectedSessionApi ?? serviceOf(ctx, 'remote.session')
+          if (sessionApi === undefined || typeof sessionApi.rename !== 'function') {
+            error.textContent = '重命名服务不可用（remote.session 未注入）'
             submit.disabled = false
             return
           }
-          const result = await remote.session.rename({ sessionId, title })
+          const result = await sessionApi.rename({ sessionId, title })
           if (result === undefined || result.ok !== true) {
             error.textContent = '重命名失败，请重试'
             submit.disabled = false
@@ -213,12 +213,12 @@ window.__ModuleLoader__.load({
       input.select()
     }
 
-    const inject = ['locale', 'contextMenus', 'remote']
+    const inject = ['contextMenus']
 
     function apply(ctx) {
       if (typeof document === 'undefined') return
       if (ctx.contextMenus === undefined) return
-      const remote = serviceOf(ctx, 'remote')
+      const sessionApi = serviceOf(ctx, 'remote.session')
 
       ctx.effect(() => ctx.contextMenus.register({
         id: 'sidechat-rename.tab',
@@ -232,7 +232,7 @@ window.__ModuleLoader__.load({
             label: '重命名侧边对话',
             icon: { key: 'workspace.rename' },
             separatorBefore: true,
-            run: () => openRenameDialog(ctx, sessionId, tab.title, remote),
+            run: () => openRenameDialog(ctx, sessionId, tab.title, sessionApi),
           }]
         },
       }), 'sidechat-rename: tab context menu')
